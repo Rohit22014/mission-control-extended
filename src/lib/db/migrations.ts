@@ -267,6 +267,15 @@ const migrations: Migration[] = [
         console.log('[Migration 009] Added llm_model');
       }
     }
+  },
+  {
+    id: '010',
+    name: 'normalize_agent_idle_status',
+    up: (db) => {
+      console.log('[Migration 010] Normalizing agent status idle -> standby...');
+      const result = db.prepare(`UPDATE agents SET status = 'standby' WHERE status = 'idle'`).run();
+      console.log(`[Migration 010] Updated ${result.changes} agent row(s)`);
+    }
   }
 ];
 
