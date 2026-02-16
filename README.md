@@ -2,6 +2,8 @@
 
 **AI Agent Orchestration Dashboard**
 
+> This repository is **mission-control-extended** (custom fork by `Rohit22014`) with additional features beyond upstream Mission Control.
+
 Mission Control is a task management system that lets you create tasks, plan them through an AI-guided Q&A process, and automatically dispatch them to AI agents for execution. Think of it as a project manager for AI workers.
 
 ![Version](https://img.shields.io/badge/Version-1.0.0-green) ![Next.js](https://img.shields.io/badge/Next.js-15-black) ![License](https://img.shields.io/badge/License-MIT-blue)
@@ -9,6 +11,19 @@ Mission Control is a task management system that lets you create tasks, plan the
 > **🎉 v1.0.0 Released!** First official working build. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ![Mission Control Screenshot](mission-control.png)
+
+---
+
+## 🧩 What's Different In Extended
+
+Compared to upstream `crshdn/mission-control`, this repo adds:
+
+- **Per-agent LLM selection** in Agent settings (provider + model)
+- **Dynamic model dropdown** loaded from OpenClaw via `/api/openclaw/models`
+- **OpenClaw capability probe** endpoint: `/api/openclaw/capabilities`
+- **Agent status normalization** (`idle` standardized to `standby`)
+- **DB consistency guardrails** via `npm run db:check`
+- **CI workflow** that validates migrations/schema and lint on push/PR
 
 ---
 
@@ -84,8 +99,8 @@ OpenClaw needs access to an AI provider. Supported providers:
 ### Step 1: Clone the Repository
 
 ```bash
-git clone https://github.com/crshdn/mission-control.git
-cd mission-control
+git clone https://github.com/Rohit22014/mission-control-extended.git
+cd mission-control-extended
 ```
 
 ### Step 2: Install Dependencies
@@ -203,6 +218,22 @@ You can drag tasks between columns manually, or let the system auto-advance them
 | `OPENCLAW_GATEWAY_TOKEN` | Yes | - | Authentication token for OpenClaw |
 | `PORT` | No | `3000` | Port for Mission Control web server |
 
+### Extended API Endpoints
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/api/openclaw/models` | GET | Discover provider/model options for Agent LLM selection |
+| `/api/openclaw/capabilities` | GET | Probe OpenClaw RPC method availability and recommended model discovery source |
+
+### Extended Agent Model Settings
+
+In **Agent Modal → Info**, you can configure:
+
+- `LLM Provider` (e.g. `moonshot`, `anthropic`)
+- `LLM Model` (provider-specific model name)
+
+Dispatch will attempt to use `provider/model` as a per-agent override. If unavailable, it falls back to OpenClaw defaults.
+
 ### OpenClaw Configuration
 
 Your OpenClaw config lives at `~/.openclaw/openclaw.json`. Key settings:
@@ -294,6 +325,19 @@ rm mission-control.db
 ```
 
 It will be recreated on next startup.
+
+### Validate DB Schema/Migrations
+
+Run:
+
+```bash
+npm run db:check
+```
+
+This verifies:
+- All migrations are applied
+- Required tables/columns exist
+- No deprecated `idle` agent statuses remain
 
 ### Viewing the Database
 
@@ -406,8 +450,9 @@ MIT License - see [LICENSE](LICENSE) for details.
 
 ## 💬 Support
 
-- **Issues:** [GitHub Issues](https://github.com/crshdn/mission-control/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/crshdn/mission-control/discussions)
+- **Extended Repo:** https://github.com/Rohit22014/mission-control-extended
+- **Extended Issues:** https://github.com/Rohit22014/mission-control-extended/issues
+- **Upstream Base Repo:** https://github.com/crshdn/mission-control
 
 ---
 
