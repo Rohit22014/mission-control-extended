@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS agents (
   soul_md TEXT,
   user_md TEXT,
   agents_md TEXT,
+  openclaw_agent_id TEXT,
+  llm_provider TEXT,
+  llm_model TEXT,
+  telegram_bot_token TEXT,
+  telegram_chat_id TEXT,
+  discord_webhook_url TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -162,6 +168,43 @@ CREATE TABLE IF NOT EXISTS task_deliverables (
   created_at TEXT DEFAULT (datetime('now'))
 );
 
+-- Scheduled tasks (recurring cron jobs)
+CREATE TABLE IF NOT EXISTS scheduled_tasks (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  title TEXT NOT NULL,
+  description TEXT,
+  priority TEXT DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+  assigned_agent_id TEXT NOT NULL REFERENCES agents(id),
+  schedule_type TEXT NOT NULL CHECK (schedule_type IN ('hourly', 'daily', 'weekly_monday', 'weekdays', 'monthly', 'custom')),
+  cron_expression TEXT,
+  schedule_hour INTEGER DEFAULT 9,
+  schedule_minute INTEGER DEFAULT 0,
+  enabled INTEGER DEFAULT 1,
+  next_run_at TEXT,
+  last_run_at TEXT,
+  run_count INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Scheduled task run history
+CREATE TABLE IF NOT EXISTS scheduled_task_runs (
+  id TEXT PRIMARY KEY,
+  scheduled_task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+  task_id TEXT REFERENCES tasks(id),
+  status TEXT DEFAULT 'success' CHECK (status IN ('success', 'failed')),
+  error_message TEXT,
+  fired_at TEXT DEFAULT (datetime('now'))
+);
+
+-- Settings key-value store
+CREATE TABLE IF NOT EXISTS _settings (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_assigned ON tasks(assigned_agent_id);
@@ -174,4 +217,7 @@ CREATE INDEX IF NOT EXISTS idx_activities_task ON task_activities(task_id, creat
 CREATE INDEX IF NOT EXISTS idx_deliverables_task ON task_deliverables(task_id);
 CREATE INDEX IF NOT EXISTS idx_openclaw_sessions_task ON openclaw_sessions(task_id);
 CREATE INDEX IF NOT EXISTS idx_planning_questions_task ON planning_questions(task_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_workspace ON scheduled_tasks(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_next_run ON scheduled_tasks(enabled, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_scheduled_task_runs_parent ON scheduled_task_runs(scheduled_task_id, fired_at DESC);
 `;

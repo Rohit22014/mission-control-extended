@@ -32,6 +32,12 @@ export interface Agent {
   soul_md?: string;
   user_md?: string;
   agents_md?: string;
+  openclaw_agent_id?: string;
+  llm_provider?: string;
+  llm_model?: string;
+  telegram_bot_token?: string;
+  telegram_chat_id?: string;
+  discord_webhook_url?: string;
   created_at: string;
   updated_at: string;
 }
@@ -216,6 +222,55 @@ export interface PlanningState {
   isLocked: boolean;
 }
 
+// Scheduled task types
+export type ScheduleType = 'hourly' | 'daily' | 'weekly_monday' | 'weekdays' | 'monthly' | 'custom';
+
+export interface ScheduledTask {
+  id: string;
+  workspace_id: string;
+  title: string;
+  description?: string;
+  priority: TaskPriority;
+  assigned_agent_id: string;
+  schedule_type: ScheduleType;
+  cron_expression?: string;
+  schedule_hour: number;
+  schedule_minute: number;
+  enabled: boolean;
+  next_run_at?: string;
+  last_run_at?: string;
+  run_count: number;
+  created_at: string;
+  updated_at: string;
+  // Joined fields
+  assigned_agent_name?: string;
+  assigned_agent_emoji?: string;
+}
+
+export interface ScheduledTaskRun {
+  id: string;
+  scheduled_task_id: string;
+  task_id?: string;
+  status: 'success' | 'failed';
+  error_message?: string;
+  fired_at: string;
+}
+
+export interface CreateScheduledTaskRequest {
+  title: string;
+  description?: string;
+  priority?: TaskPriority;
+  assigned_agent_id: string;
+  schedule_type: ScheduleType;
+  cron_expression?: string;
+  schedule_hour?: number;
+  schedule_minute?: number;
+}
+
+export interface UpdateScheduledTaskRequest extends Partial<CreateScheduledTaskRequest> {
+  enabled?: boolean;
+}
+
 // API request/response types
 export interface CreateAgentRequest {
   name: string;
@@ -226,6 +281,11 @@ export interface CreateAgentRequest {
   soul_md?: string;
   user_md?: string;
   agents_md?: string;
+  llm_provider?: string;
+  llm_model?: string;
+  telegram_bot_token?: string;
+  telegram_chat_id?: string;
+  discord_webhook_url?: string;
 }
 
 export interface UpdateAgentRequest extends Partial<CreateAgentRequest> {
@@ -291,17 +351,14 @@ export type SSEEventType =
   | 'activity_logged'
   | 'deliverable_added'
   | 'agent_spawned'
-  | 'agent_completed';
+  | 'agent_completed'
+  | 'scheduled_task_created'
+  | 'scheduled_task_updated'
+  | 'scheduled_task_deleted'
+  | 'scheduled_task_fired';
 
 export interface SSEEvent {
   type: SSEEventType;
-  payload: Task | TaskActivity | TaskDeliverable | {
-    taskId: string;
-    sessionId: string;
-    agentName?: string;
-    summary?: string;
-    deleted?: boolean;
-  } | {
-    id: string;  // For task_deleted events
-  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  payload: any;
 }

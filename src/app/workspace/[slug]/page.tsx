@@ -12,7 +12,7 @@ import { SSEDebugPanel } from '@/components/SSEDebugPanel';
 import { useMissionControl } from '@/lib/store';
 import { useSSE } from '@/hooks/useSSE';
 import { debug } from '@/lib/debug';
-import type { Task, Workspace } from '@/lib/types';
+import type { Agent, Task, Workspace } from '@/lib/types';
 
 export default function WorkspacePage() {
   const params = useParams();
@@ -24,6 +24,7 @@ export default function WorkspacePage() {
     setEvents,
     setIsOnline,
     setIsLoading,
+    setScheduledTasks,
     isLoading,
   } = useMissionControl();
 
@@ -68,10 +69,11 @@ export default function WorkspacePage() {
         debug.api('Loading workspace data...', { workspaceId });
         
         // Fetch workspace-scoped data
-        const [agentsRes, tasksRes, eventsRes] = await Promise.all([
+        const [agentsRes, tasksRes, eventsRes, scheduledRes] = await Promise.all([
           fetch(`/api/agents?workspace_id=${workspaceId}`),
           fetch(`/api/tasks?workspace_id=${workspaceId}`),
           fetch('/api/events'),
+          fetch(`/api/scheduled-tasks?workspace_id=${workspaceId}`),
         ]);
 
         if (agentsRes.ok) setAgents(await agentsRes.json());
@@ -81,6 +83,7 @@ export default function WorkspacePage() {
           setTasks(tasksData);
         }
         if (eventsRes.ok) setEvents(await eventsRes.json());
+        if (scheduledRes.ok) setScheduledTasks(await scheduledRes.json());
       } catch (error) {
         console.error('Failed to load data:', error);
       } finally {
@@ -121,12 +124,16 @@ export default function WorkspacePage() {
       }
     }, 5000);
 
-    // Poll tasks as SSE fallback (every 10 seconds)
+    // Poll tasks and agents as SSE fallback (every 10 seconds)
     const taskPoll = setInterval(async () => {
       try {
-        const res = await fetch(`/api/tasks?workspace_id=${workspaceId}`);
-        if (res.ok) {
-          const newTasks: Task[] = await res.json();
+        const [tasksRes, agentsRes] = await Promise.all([
+          fetch(`/api/tasks?workspace_id=${workspaceId}`),
+          fetch(`/api/agents?workspace_id=${workspaceId}`),
+        ]);
+
+        if (tasksRes.ok) {
+          const newTasks: Task[] = await tasksRes.json();
           const currentTasks = useMissionControl.getState().tasks;
 
           const hasChanges = newTasks.length !== currentTasks.length ||
@@ -140,10 +147,35 @@ export default function WorkspacePage() {
             setTasks(newTasks);
           }
         }
+
+        if (agentsRes.ok) {
+          const newAgents: Agent[] = await agentsRes.json();
+          const currentAgents = useMissionControl.getState().agents;
+
+          const hasChanges = newAgents.length !== currentAgents.length ||
+            newAgents.some((a) => {
+              const current = currentAgents.find(ca => ca.id === a.id);
+              return !current || current.status !== a.status;
+            });
+
+          if (hasChanges) {
+            debug.api('[FALLBACK] Agent changes detected, updating store');
+            setAgents(newAgents);
+          }
+        }
       } catch (error) {
-        console.error('Failed to poll tasks:', error);
+        console.error('Failed to poll tasks/agents:', error);
       }
     }, 10000);
+
+    // Tick scheduler every 60 seconds
+    const schedulerTick = setInterval(async () => {
+      try {
+        await fetch('/api/scheduler/tick', { method: 'POST' });
+      } catch (error) {
+        console.error('Scheduler tick failed:', error);
+      }
+    }, 60000);
 
     // Check OpenClaw connection every 30 seconds
     const connectionCheck = setInterval(async () => {
@@ -162,8 +194,9 @@ export default function WorkspacePage() {
       clearInterval(eventPoll);
       clearInterval(connectionCheck);
       clearInterval(taskPoll);
+      clearInterval(schedulerTick);
     };
-  }, [workspace, setAgents, setTasks, setEvents, setIsOnline, setIsLoading]);
+  }, [workspace, setAgents, setTasks, setEvents, setIsOnline, setIsLoading, setScheduledTasks]);
 
   if (notFound) {
     return (

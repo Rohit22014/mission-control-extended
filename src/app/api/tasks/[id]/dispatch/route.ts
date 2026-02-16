@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { queryOne, run } from '@/lib/db';
 import { getOpenClawClient } from '@/lib/openclaw/client';
+import { initOpenClawListener } from '@/lib/openclaw/listener';
 import { broadcast } from '@/lib/events';
-import { getProjectsPath, getMissionControlUrl } from '@/lib/config';
+import { sendLiveFeedDiscord } from '@/lib/discord';
 import type { Task, Agent, OpenClawSession } from '@/lib/types';
 
 interface RouteParams {
@@ -12,7 +13,7 @@ interface RouteParams {
 
 /**
  * POST /api/tasks/[id]/dispatch
- * 
+ *
  * Dispatches a task to its assigned agent's OpenClaw session.
  * Creates session if needed, sends task details to agent.
  */
@@ -64,6 +65,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       }
     }
 
+    // Ensure event listener is active
+    initOpenClawListener();
+
     // Get or create OpenClaw session for this agent
     let session = queryOne<OpenClawSession>(
       'SELECT * FROM openclaw_sessions WHERE agent_id = ? AND status = ?',
@@ -76,11 +80,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       // Create session record
       const sessionId = uuidv4();
       const openclawSessionId = `mission-control-${agent.name.toLowerCase().replace(/\s+/g, '-')}`;
-      
+
       run(
-        `INSERT INTO openclaw_sessions (id, agent_id, openclaw_session_id, channel, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [sessionId, agent.id, openclawSessionId, 'mission-control', 'active', now, now]
+        `INSERT INTO openclaw_sessions (id, agent_id, openclaw_session_id, channel, status, task_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [sessionId, agent.id, openclawSessionId, 'mission-control', 'active', task.id, now, now]
       );
 
       session = queryOne<OpenClawSession>(
@@ -93,6 +97,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         `INSERT INTO events (id, type, agent_id, message, created_at)
          VALUES (?, ?, ?, ?, ?)`,
         [uuidv4(), 'agent_status_changed', agent.id, `${agent.name} session created`, now]
+      );
+    } else {
+      // Update existing session to track this task
+      run(
+        'UPDATE openclaw_sessions SET task_id = ?, updated_at = ? WHERE id = ?',
+        [task.id, now, session.id]
       );
     }
 
@@ -111,12 +121,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       urgent: '🔴'
     }[task.priority] || '⚪';
 
-    // Get project path for deliverables
-    const projectsPath = getProjectsPath();
-    const projectDir = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    const taskProjectDir = `${projectsPath}/${projectDir}`;
-    const missionControlUrl = getMissionControlUrl();
-
     const taskMessage = `${priorityEmoji} **NEW TASK ASSIGNED**
 
 **Title:** ${task.title}
@@ -125,32 +129,38 @@ ${task.description ? `**Description:** ${task.description}\n` : ''}
 ${task.due_date ? `**Due:** ${task.due_date}\n` : ''}
 **Task ID:** ${task.id}
 
-**OUTPUT DIRECTORY:** ${taskProjectDir}
-Create this directory and save all deliverables there.
-
-**IMPORTANT:** After completing work, you MUST call these APIs:
-1. Log activity: POST ${missionControlUrl}/api/tasks/${task.id}/activities
-   Body: {"activity_type": "completed", "message": "Description of what was done"}
-2. Register deliverable: POST ${missionControlUrl}/api/tasks/${task.id}/deliverables
-   Body: {"deliverable_type": "file", "title": "File name", "path": "${taskProjectDir}/filename.html"}
-3. Update status: PATCH ${missionControlUrl}/api/tasks/${task.id}
-   Body: {"status": "review"}
-
 When complete, reply with:
 \`TASK_COMPLETE: [brief summary of what you did]\`
 
-If you need help or clarification, ask me (Charlie).`;
+If you need help or clarification, ask me.`;
 
     // Send message to agent's session using chat.send
     try {
-      // Use sessionKey for routing to the agent's session
-      // Format: agent:main:{openclaw_session_id}
-      const sessionKey = `agent:main:${session.openclaw_session_id}`;
-      await client.call('chat.send', {
-        sessionKey,
-        message: taskMessage,
-        idempotencyKey: `dispatch-${task.id}-${Date.now()}`
-      });
+      // Route to the correct OpenClaw agent (use openclaw_agent_id if available, else 'main')
+      const openclawAgent = agent.openclaw_agent_id || 'main';
+      const sessionKey = `agent:${openclawAgent}:${session.openclaw_session_id}`;
+      const idempotencyKey = `dispatch-${task.id}-${Date.now()}`;
+      const preferredModel = agent.llm_provider && agent.llm_model
+        ? `${agent.llm_provider}/${agent.llm_model}`
+        : null;
+
+      try {
+        await client.call('chat.send', {
+          sessionKey,
+          message: taskMessage,
+          idempotencyKey,
+          ...(preferredModel ? { model: preferredModel } : {}),
+        });
+      } catch (sendErr) {
+        // Backward-compat: retry without model override if gateway/version rejects it
+        if (!preferredModel) throw sendErr;
+        console.warn(`[Dispatch] Model override failed for ${agent.name} (${preferredModel}), retrying without override`, sendErr);
+        await client.call('chat.send', {
+          sessionKey,
+          message: taskMessage,
+          idempotencyKey,
+        });
+      }
 
       // Update task status to in_progress
       run(
@@ -174,24 +184,32 @@ If you need help or clarification, ask me (Charlie).`;
       );
 
       // Log dispatch event
+      const dispatchMessage = `Task "${task.title}" dispatched to ${agent.name}`;
       run(
         `INSERT INTO events (id, type, agent_id, task_id, message, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          uuidv4(),
-          'task_dispatched',
-          agent.id,
-          task.id,
-          `Task "${task.title}" dispatched to ${agent.name}`,
-          now
-        ]
+        [uuidv4(), 'task_dispatched', agent.id, task.id, dispatchMessage, now]
       );
+
+      // Discord live feed: dispatch + agent working
+      sendLiveFeedDiscord('task_dispatched', dispatchMessage, {
+        agentName: agent.name,
+        agentEmoji: agent.avatar_emoji,
+        taskTitle: task.title,
+        taskId: task.id,
+        priority: task.priority,
+      });
+      sendLiveFeedDiscord('agent_status_changed', `${agent.name} is now working`, {
+        agentName: agent.name,
+        agentEmoji: agent.avatar_emoji,
+      });
 
       return NextResponse.json({
         success: true,
         task_id: task.id,
         agent_id: agent.id,
         session_id: session.openclaw_session_id,
+        session_key: sessionKey,
         message: 'Task dispatched to agent'
       });
     } catch (err) {

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { queryAll, queryOne, run } from '@/lib/db';
 import { broadcast } from '@/lib/events';
+import { sendLiveFeedDiscord } from '@/lib/discord';
+import { getMissionControlUrl } from '@/lib/config';
 import type { Task, CreateTaskRequest, Agent } from '@/lib/types';
 
 // GET /api/tasks - List all tasks with optional filters
@@ -144,8 +146,26 @@ export async function POST(request: NextRequest) {
         type: 'task_created',
         payload: task,
       });
+
+      // Discord live feed
+      sendLiveFeedDiscord('task_created', `New task: ${body.title}`, {
+        taskTitle: body.title,
+        taskId: id,
+        priority: body.priority,
+      });
     }
-    
+
+    // Auto-dispatch if created with assigned status and an agent
+    if ((status === 'assigned' || status === 'in_progress') && body.assigned_agent_id) {
+      const missionControlUrl = getMissionControlUrl();
+      fetch(`${missionControlUrl}/api/tasks/${id}/dispatch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      }).catch(err => {
+        console.error('Auto-dispatch on create failed:', err);
+      });
+    }
+
     return NextResponse.json(task, { status: 201 });
   } catch (error) {
     console.error('Failed to create task:', error);

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { queryOne, run, queryAll } from '@/lib/db';
 import { broadcast } from '@/lib/events';
+import { sendLiveFeedDiscord } from '@/lib/discord';
 import { getMissionControlUrl } from '@/lib/config';
 import type { Task, UpdateTaskRequest, Agent, TaskDeliverable } from '@/lib/types';
 
@@ -100,11 +101,18 @@ export async function PATCH(
 
       // Log status change event
       const eventType = body.status === 'done' ? 'task_completed' : 'task_status_changed';
+      const statusMessage = `Task "${existing.title}" moved to ${body.status}`;
       run(
         `INSERT INTO events (id, type, task_id, message, created_at)
          VALUES (?, ?, ?, ?, ?)`,
-        [uuidv4(), eventType, id, `Task "${existing.title}" moved to ${body.status}`, now]
+        [uuidv4(), eventType, id, statusMessage, now]
       );
+
+      // Discord live feed
+      sendLiveFeedDiscord(eventType, statusMessage, {
+        taskTitle: existing.title,
+        taskId: id,
+      });
     }
 
     // Handle assignment change
@@ -115,14 +123,35 @@ export async function PATCH(
       if (body.assigned_agent_id) {
         const agent = queryOne<Agent>('SELECT name FROM agents WHERE id = ?', [body.assigned_agent_id]);
         if (agent) {
+          const assignMessage = `"${existing.title}" assigned to ${agent.name}`;
           run(
             `INSERT INTO events (id, type, agent_id, task_id, message, created_at)
              VALUES (?, ?, ?, ?, ?, ?)`,
-            [uuidv4(), 'task_assigned', body.assigned_agent_id, id, `"${existing.title}" assigned to ${agent.name}`, now]
+            [uuidv4(), 'task_assigned', body.assigned_agent_id, id, assignMessage, now]
           );
 
-          // Auto-dispatch if already in assigned status or being assigned now
-          if (existing.status === 'assigned' || body.status === 'assigned') {
+          // Discord live feed
+          sendLiveFeedDiscord('task_assigned', assignMessage, {
+            agentName: agent.name,
+            taskTitle: existing.title,
+            taskId: id,
+          });
+
+          // Auto-move to 'assigned' status if still in inbox/planning
+          const effectiveStatus = body.status ?? existing.status;
+          if (effectiveStatus === 'inbox' || effectiveStatus === 'planning') {
+            updates.push('status = ?');
+            values.push('assigned');
+            run(
+              `INSERT INTO events (id, type, task_id, message, created_at)
+               VALUES (?, ?, ?, ?, ?)`,
+              [uuidv4(), 'task_status_changed', id, `Task "${existing.title}" moved to assigned`, now]
+            );
+          }
+
+          // Auto-dispatch if in assigned status (existing, explicit, or auto-promoted)
+          const finalStatus = (effectiveStatus === 'inbox' || effectiveStatus === 'planning') ? 'assigned' : effectiveStatus;
+          if (finalStatus === 'assigned' || body.status === 'assigned') {
             shouldDispatch = true;
           }
         }

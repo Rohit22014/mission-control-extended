@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Save, Trash2 } from 'lucide-react';
 import { useMissionControl } from '@/lib/store';
 import type { Agent, AgentStatus } from '@/lib/types';
@@ -13,11 +13,22 @@ interface AgentModalProps {
 }
 
 const EMOJI_OPTIONS = ['🤖', '🦞', '💻', '🔍', '✍️', '🎨', '📊', '🧠', '⚡', '🚀', '🎯', '🔧'];
+const STATIC_PROVIDER_FALLBACK = ['moonshot', 'anthropic', 'openai', 'google', 'openrouter'];
+
+interface ModelOption {
+  id: string;
+  provider: string;
+  model: string;
+  label: string;
+}
 
 export function AgentModal({ agent, onClose, workspaceId, onAgentCreated }: AgentModalProps) {
   const { addAgent, updateAgent, agents } = useMissionControl();
-  const [activeTab, setActiveTab] = useState<'info' | 'soul' | 'user' | 'agents'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'soul' | 'user' | 'agents' | 'notifications'>('info');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [providerOptions, setProviderOptions] = useState<string[]>(STATIC_PROVIDER_FALLBACK);
+  const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
 
   const [form, setForm] = useState({
     name: agent?.name || '',
@@ -29,6 +40,11 @@ export function AgentModal({ agent, onClose, workspaceId, onAgentCreated }: Agen
     soul_md: agent?.soul_md || '',
     user_md: agent?.user_md || '',
     agents_md: agent?.agents_md || '',
+    llm_provider: agent?.llm_provider || '',
+    llm_model: agent?.llm_model || '',
+    telegram_bot_token: agent?.telegram_bot_token || '',
+    telegram_chat_id: agent?.telegram_chat_id || '',
+    discord_webhook_url: agent?.discord_webhook_url || '',
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -68,6 +84,50 @@ export function AgentModal({ agent, onClose, workspaceId, onAgentCreated }: Agen
     }
   };
 
+  const loadProviders = async () => {
+    try {
+      const res = await fetch('/api/openclaw/models');
+      if (!res.ok) return;
+      const data = await res.json() as { providers?: string[] };
+      if (data.providers && data.providers.length > 0) {
+        setProviderOptions(data.providers);
+      }
+    } catch (error) {
+      console.warn('Failed to load providers:', error);
+    }
+  };
+
+  const loadModelsForProvider = async (provider: string) => {
+    if (!provider) {
+      setModelOptions([]);
+      return;
+    }
+
+    setIsLoadingModels(true);
+    try {
+      const res = await fetch(`/api/openclaw/models?provider=${encodeURIComponent(provider)}`);
+      if (!res.ok) {
+        setModelOptions([]);
+        return;
+      }
+      const data = await res.json() as { models?: ModelOption[] };
+      setModelOptions(data.models || []);
+    } catch (error) {
+      console.warn('Failed to load models:', error);
+      setModelOptions([]);
+    } finally {
+      setIsLoadingModels(false);
+    }
+  };
+
+  useEffect(() => {
+    loadProviders();
+    if (form.llm_provider) {
+      loadModelsForProvider(form.llm_provider);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleDelete = async () => {
     if (!agent || !confirm(`Delete ${agent.name}?`)) return;
 
@@ -91,6 +151,7 @@ export function AgentModal({ agent, onClose, workspaceId, onAgentCreated }: Agen
     { id: 'soul', label: 'SOUL.md' },
     { id: 'user', label: 'USER.md' },
     { id: 'agents', label: 'AGENTS.md' },
+    { id: 'notifications', label: 'Notifications' },
   ] as const;
 
   return (
@@ -216,6 +277,56 @@ export function AgentModal({ agent, onClose, workspaceId, onAgentCreated }: Agen
                   Master Orchestrator (can coordinate other agents)
                 </label>
               </div>
+
+              <hr className="border-mc-border" />
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium mb-1">LLM Provider</label>
+                  <select
+                    value={form.llm_provider}
+                    onChange={(e) => {
+                      const provider = e.target.value;
+                      setForm({ ...form, llm_provider: provider, llm_model: '' });
+                      loadModelsForProvider(provider);
+                    }}
+                    className="w-full bg-mc-bg border border-mc-border rounded px-3 py-2 text-sm focus:outline-none focus:border-mc-accent"
+                  >
+                    <option value="">Use OpenClaw default</option>
+                    {providerOptions.map((provider) => (
+                      <option key={provider} value={provider}>
+                        {provider}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium mb-1">LLM Model</label>
+                  <select
+                    value={form.llm_model}
+                    onChange={(e) => setForm({ ...form, llm_model: e.target.value })}
+                    disabled={!form.llm_provider || isLoadingModels}
+                    className="w-full bg-mc-bg border border-mc-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:border-mc-accent"
+                  >
+                    <option value="">
+                      {!form.llm_provider
+                        ? 'Choose provider first'
+                        : isLoadingModels
+                          ? 'Loading models...'
+                          : 'Use provider default'}
+                    </option>
+                    {modelOptions.map((model) => (
+                      <option key={model.id} value={model.model}>
+                        {model.model}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <p className="text-xs text-mc-text-secondary -mt-1">
+                Selecting provider/model applies a per-agent model override at dispatch time. Leaving blank uses OpenClaw defaults.
+              </p>
             </div>
           )}
 
@@ -261,6 +372,54 @@ export function AgentModal({ agent, onClose, workspaceId, onAgentCreated }: Agen
                 className="w-full bg-mc-bg border border-mc-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:border-mc-accent resize-none"
                 placeholder="# Team Roster&#10;&#10;Information about other agents this agent works with..."
               />
+            </div>
+          )}
+
+          {activeTab === 'notifications' && (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">Telegram Bot Token</label>
+                <input
+                  type="password"
+                  value={form.telegram_bot_token}
+                  onChange={(e) => setForm({ ...form, telegram_bot_token: e.target.value })}
+                  className="w-full bg-mc-bg border border-mc-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:border-mc-accent"
+                  placeholder="123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+                />
+                <p className="text-xs text-mc-text-secondary mt-1">
+                  Create a bot via @BotFather on Telegram, then paste the token here.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium mb-1">Telegram Chat ID</label>
+                <input
+                  type="text"
+                  value={form.telegram_chat_id}
+                  onChange={(e) => setForm({ ...form, telegram_chat_id: e.target.value })}
+                  className="w-full bg-mc-bg border border-mc-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:border-mc-accent"
+                  placeholder="8582476942"
+                />
+                <p className="text-xs text-mc-text-secondary mt-1">
+                  Send /start to your bot, then use @userinfobot or the Telegram API to find your chat ID.
+                </p>
+              </div>
+
+              <hr className="border-mc-border" />
+
+              <div>
+                <label className="block text-sm font-medium mb-1">Discord Webhook URL</label>
+                <input
+                  type="password"
+                  value={form.discord_webhook_url}
+                  onChange={(e) => setForm({ ...form, discord_webhook_url: e.target.value })}
+                  className="w-full bg-mc-bg border border-mc-border rounded px-3 py-2 text-sm font-mono focus:outline-none focus:border-mc-accent"
+                  placeholder="https://discord.com/api/webhooks/..."
+                />
+                <p className="text-xs text-mc-text-secondary mt-1">
+                  Channel Settings &gt; Integrations &gt; Webhooks &gt; New Webhook &gt; Copy URL. This agent&apos;s task completions will post here.
+                </p>
+              </div>
             </div>
           )}
         </form>

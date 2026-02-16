@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 import { debug } from './debug';
-import type { Agent, Task, Conversation, Message, Event, TaskStatus, OpenClawSession } from './types';
+import type { Agent, Task, Conversation, Message, Event, TaskStatus, OpenClawSession, ScheduledTask } from './types';
 
 interface MissionControlState {
   // Data
@@ -48,6 +48,13 @@ interface MissionControlState {
   updateAgent: (agent: Agent) => void;
   addAgent: (agent: Agent) => void;
 
+  // Scheduled tasks
+  scheduledTasks: ScheduledTask[];
+  setScheduledTasks: (tasks: ScheduledTask[]) => void;
+  addScheduledTask: (task: ScheduledTask) => void;
+  updateScheduledTask: (task: ScheduledTask) => void;
+  removeScheduledTask: (id: string) => void;
+
   // OpenClaw actions
   setAgentOpenClawSession: (agentId: string, session: OpenClawSession | null) => void;
   setOpenclawMessages: (messages: Message[]) => void;
@@ -62,6 +69,7 @@ export const useMissionControl = create<MissionControlState>((set) => ({
   events: [],
   currentConversation: null,
   messages: [],
+  scheduledTasks: [],
   agentOpenClawSessions: {},
   openclawMessages: [],
   selectedAgent: null,
@@ -145,6 +153,22 @@ export const useMissionControl = create<MissionControlState>((set) => ({
       ),
     })),
   addAgent: (agent) => set((state) => ({ agents: [...state.agents, agent] })),
+
+  // Scheduled tasks
+  setScheduledTasks: (scheduledTasks) => set({ scheduledTasks }),
+  addScheduledTask: (task) =>
+    set((state) => {
+      if (state.scheduledTasks.some(t => t.id === task.id)) return state;
+      return { scheduledTasks: [task, ...state.scheduledTasks] };
+    }),
+  updateScheduledTask: (updated) =>
+    set((state) => ({
+      scheduledTasks: state.scheduledTasks.map(t => t.id === updated.id ? updated : t),
+    })),
+  removeScheduledTask: (id) =>
+    set((state) => ({
+      scheduledTasks: state.scheduledTasks.filter(t => t.id !== id),
+    })),
 
   // OpenClaw actions
   setAgentOpenClawSession: (agentId, session) =>

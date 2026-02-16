@@ -114,6 +114,8 @@ export class OpenClawClient extends EventEmitter {
                 params: {
                   minProtocol: 3,
                   maxProtocol: 3,
+                  role: 'operator',
+                  scopes: ['operator.read', 'operator.write', 'operator.admin', 'operator.approvals'],
                   client: {
                     id: 'gateway-client',
                     version: '1.0.0',
@@ -163,7 +165,7 @@ export class OpenClawClient extends EventEmitter {
     return this.connecting;
   }
 
-  private handleMessage(data: OpenClawMessage & { type?: string; ok?: boolean; payload?: unknown }): void {
+  private handleMessage(data: OpenClawMessage & { type?: string; ok?: boolean; payload?: unknown; event?: string }): void {
     // Handle OpenClaw ResponseFrame format (type: "res")
     if (data.type === 'res' && data.id !== undefined) {
       const requestId = data.id as string | number;
@@ -199,6 +201,11 @@ export class OpenClawClient extends EventEmitter {
     if (data.method) {
       this.emit('notification', data);
       this.emit(data.method, data.params);
+    }
+
+    // Handle OpenClaw event frames (type: "event" with data.event instead of data.method)
+    if (data.type === 'event' && data.event) {
+      this.emit(data.event, data.payload);
     }
   }
 

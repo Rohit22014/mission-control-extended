@@ -151,6 +151,122 @@ const migrations: Migration[] = [
         console.log('[Migration 004] Added planning_agents');
       }
     }
+  },
+  {
+    id: '005',
+    name: 'add_agent_openclaw_telegram_fields',
+    up: (db) => {
+      console.log('[Migration 005] Adding OpenClaw and Telegram fields to agents...');
+
+      const agentsInfo = db.prepare("PRAGMA table_info(agents)").all() as { name: string }[];
+
+      if (!agentsInfo.some(col => col.name === 'openclaw_agent_id')) {
+        db.exec(`ALTER TABLE agents ADD COLUMN openclaw_agent_id TEXT`);
+        console.log('[Migration 005] Added openclaw_agent_id');
+      }
+
+      if (!agentsInfo.some(col => col.name === 'telegram_bot_token')) {
+        db.exec(`ALTER TABLE agents ADD COLUMN telegram_bot_token TEXT`);
+        console.log('[Migration 005] Added telegram_bot_token');
+      }
+
+      if (!agentsInfo.some(col => col.name === 'telegram_chat_id')) {
+        db.exec(`ALTER TABLE agents ADD COLUMN telegram_chat_id TEXT`);
+        console.log('[Migration 005] Added telegram_chat_id');
+      }
+    }
+  },
+  {
+    id: '006',
+    name: 'add_agent_discord_webhook',
+    up: (db) => {
+      console.log('[Migration 006] Adding discord_webhook_url to agents...');
+
+      const agentsInfo = db.prepare("PRAGMA table_info(agents)").all() as { name: string }[];
+
+      if (!agentsInfo.some(col => col.name === 'discord_webhook_url')) {
+        db.exec(`ALTER TABLE agents ADD COLUMN discord_webhook_url TEXT`);
+        console.log('[Migration 006] Added discord_webhook_url');
+      }
+    }
+  },
+  {
+    id: '007',
+    name: 'add_scheduled_tasks',
+    up: (db) => {
+      console.log('[Migration 007] Adding scheduled tasks tables...');
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS scheduled_tasks (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          title TEXT NOT NULL,
+          description TEXT,
+          priority TEXT DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+          assigned_agent_id TEXT NOT NULL REFERENCES agents(id),
+          schedule_type TEXT NOT NULL CHECK (schedule_type IN ('hourly', 'daily', 'weekly_monday', 'weekdays', 'monthly', 'custom')),
+          cron_expression TEXT,
+          schedule_hour INTEGER DEFAULT 9,
+          schedule_minute INTEGER DEFAULT 0,
+          enabled INTEGER DEFAULT 1,
+          next_run_at TEXT,
+          last_run_at TEXT,
+          run_count INTEGER DEFAULT 0,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT DEFAULT (datetime('now'))
+        );
+      `);
+
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_workspace ON scheduled_tasks(workspace_id)`);
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_next_run ON scheduled_tasks(enabled, next_run_at)`);
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS scheduled_task_runs (
+          id TEXT PRIMARY KEY,
+          scheduled_task_id TEXT NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+          task_id TEXT REFERENCES tasks(id),
+          status TEXT DEFAULT 'success' CHECK (status IN ('success', 'failed')),
+          error_message TEXT,
+          fired_at TEXT DEFAULT (datetime('now'))
+        );
+      `);
+
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_scheduled_task_runs_parent ON scheduled_task_runs(scheduled_task_id, fired_at DESC)`);
+    }
+  },
+  {
+    id: '008',
+    name: 'add_settings_table',
+    up: (db) => {
+      console.log('[Migration 008] Adding _settings key-value table...');
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS _settings (
+          key TEXT PRIMARY KEY,
+          value TEXT,
+          updated_at TEXT DEFAULT (datetime('now'))
+        );
+      `);
+    }
+  },
+  {
+    id: '009',
+    name: 'add_agent_llm_fields',
+    up: (db) => {
+      console.log('[Migration 009] Adding llm_provider and llm_model to agents...');
+
+      const agentsInfo = db.prepare("PRAGMA table_info(agents)").all() as { name: string }[];
+
+      if (!agentsInfo.some(col => col.name === 'llm_provider')) {
+        db.exec(`ALTER TABLE agents ADD COLUMN llm_provider TEXT`);
+        console.log('[Migration 009] Added llm_provider');
+      }
+
+      if (!agentsInfo.some(col => col.name === 'llm_model')) {
+        db.exec(`ALTER TABLE agents ADD COLUMN llm_model TEXT`);
+        console.log('[Migration 009] Added llm_model');
+      }
+    }
   }
 ];
 

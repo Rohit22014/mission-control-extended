@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getOpenClawClient } from '@/lib/openclaw/client';
+import { initOpenClawListener } from '@/lib/openclaw/listener';
 
 // GET /api/openclaw/status - Check OpenClaw connection status
 export async function GET() {
@@ -17,6 +18,9 @@ export async function GET() {
         });
       }
     }
+
+    // Initialize event listener after successful connection
+    initOpenClawListener();
 
     // Try to list sessions to verify connection
     try {

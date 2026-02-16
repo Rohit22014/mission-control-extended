@@ -8,7 +8,7 @@
 import { useEffect, useRef } from 'react';
 import { useMissionControl } from '@/lib/store';
 import { debug } from '@/lib/debug';
-import type { SSEEvent, Task } from '@/lib/types';
+import type { SSEEvent, Task, ScheduledTask } from '@/lib/types';
 
 export function useSSE() {
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -19,6 +19,9 @@ export function useSSE() {
     setIsOnline,
     selectedTask,
     setSelectedTask,
+    addScheduledTask,
+    updateScheduledTask,
+    removeScheduledTask,
   } = useMissionControl();
 
   useEffect(() => {
@@ -96,6 +99,22 @@ export function useSSE() {
               debug.sse('Agent completed', sseEvent.payload);
               break;
 
+            case 'scheduled_task_created':
+              addScheduledTask(sseEvent.payload as ScheduledTask);
+              break;
+
+            case 'scheduled_task_updated':
+              updateScheduledTask(sseEvent.payload as ScheduledTask);
+              break;
+
+            case 'scheduled_task_deleted':
+              removeScheduledTask((sseEvent.payload as { id: string }).id);
+              break;
+
+            case 'scheduled_task_fired':
+              debug.sse('Scheduled task fired', sseEvent.payload);
+              break;
+
             default:
               debug.sse('Unknown event type', sseEvent);
           }
@@ -135,5 +154,5 @@ export function useSSE() {
         clearTimeout(reconnectTimeoutRef.current);
       }
     };
-  }, [addTask, updateTask, setIsOnline, selectedTask, setSelectedTask]);
+  }, [addTask, updateTask, setIsOnline, selectedTask, setSelectedTask, addScheduledTask, updateScheduledTask, removeScheduledTask]);
 }
